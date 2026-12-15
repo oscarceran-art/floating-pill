@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        html, body, #avatar {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+            background: transparent;
+        }
+        #avatar { position: relative; display: grid; place-items: center; pointer-events: none; }
+        /* The canvas can extend beyond its nominal square during turns and effects. */
+        .mascot { width: 37px; height: 37px; }
+        .mascot:only-child { width: min(74vw, 74vh); height: min(74vw, 74vh); }
+    </style>
+</head>
+<body>
+    <div id="avatar"></div>
+    <script src="open-bot-avatar-live.js"></script>
+</body>
+</html>
