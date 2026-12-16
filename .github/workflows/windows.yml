@@ -9,7 +9,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: dotnet build Windows -c Release -o out
+      - uses: microsoft/setup-msbuild@v2
+      - run: msbuild Windows/FloatingPill.csproj -restore -p:Configuration=Release -p:OutDir="$pwd/out"
       - name: Check startup and chat parsing
         run: |
           $p = Start-Process out/FloatingPill.exe -ArgumentList '--check' -PassThru

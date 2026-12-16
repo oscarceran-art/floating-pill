@@ -6,4 +6,4 @@ Save your OpenAI API key in Settings. API usage is billed separately. Change the
 
 The current conversation is sent to OpenAI with each message. Windows protects the key and history for the current user in %LOCALAPPDATA%\FloatingPill. History is shared across key changes. Clear it from the menu before switching users.
 
-This lightweight edition uses translucent WPF panels and plain text. Subscription login, avatars and usage statistics are omitted. Build with dotnet build Windows -c Release on Windows with the .NET Framework 4.8 targeting pack.
+This lightweight edition uses translucent WPF panels and plain text. Subscription login, avatars and usage statistics are omitted. Build with msbuild Windows/FloatingPill.csproj -restore -p:Configuration=Release on Windows with the .NET Framework 4.8 targeting pack.
