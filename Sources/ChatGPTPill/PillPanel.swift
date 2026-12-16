@@ -259,6 +259,7 @@ struct SavedChat: Codable, Identifiable {
     var id = UUID()
     var updatedAt = Date()
     var exchanges: [ChatExchange]
+    var profile: ChatProfile?
 
     var title: String { exchanges.first?.prompt ?? "Chat" }
 }
@@ -277,7 +278,14 @@ final class PillModel: ObservableObject {
     @Published private(set) var personality: Personality
     @Published private(set) var reasoning: Reasoning
     @Published private var avatarProfiles: [String: AvatarProfile]
-    @Published private(set) var chats: [SavedChat]
+    @Published private var savedChats: [SavedChat]
+    @Published private(set) var chatProfile: ChatProfile?
+    let archivedChats: [SavedChat]
+
+    var chats: [SavedChat] {
+        guard let chatProfile else { return [] }
+        return savedChats.filter { $0.profile == chatProfile }
+    }
     @Published private(set) var usage: [RecordedUsage]
     @Published private(set) var sendError: String?
     @Published private(set) var avatarState: AvatarState = .idle
@@ -321,11 +329,14 @@ final class PillModel: ObservableObject {
         personality = Personality(rawValue: defaults.string(forKey: "personality") ?? "") ?? .friendly
         reasoning = Reasoning(rawValue: defaults.string(forKey: "reasoning") ?? "") ?? .none
         let decoder = JSONDecoder()
-        chats = defaults.data(forKey: "recentChats").flatMap { try? decoder.decode([SavedChat].self, from: $0) } ?? []
+        archivedChats = defaults.data(forKey: "recentChats").flatMap { try? decoder.decode([SavedChat].self, from: $0) } ?? []
+        savedChats = defaults.data(forKey: "profileChats").flatMap { try? decoder.decode([SavedChat].self, from: $0) } ?? []
+        chatProfile = self.connection.chatProfile
         usage = defaults.data(forKey: "recordedUsage").flatMap { try? decoder.decode([RecordedUsage].self, from: $0) } ?? []
         avatarProfiles = defaults.data(forKey: "avatarProfiles").flatMap {
             try? decoder.decode([String: AvatarProfile].self, from: $0)
         } ?? [:]
+        self.connection.onChatProfileChange = { [weak self] in self?.updateChatProfile() }
     }
 
     var offset: CGPoint {
@@ -424,6 +435,20 @@ final class PillModel: ObservableObject {
         show(.collapsed, closing: true)
     }
 
+    private func updateChatProfile() {
+        let next = connection.chatProfile
+        guard chatProfile != next else { return }
+        chatProfile = next
+        clearComposer()
+        currentChatID = nil
+        reply = nil
+        if mode.isOverlay {
+            underlying = .input
+        } else if mode != .collapsed {
+            show(.input, closing: true)
+        }
+    }
+
     func newChat() {
         clearComposer()
         currentChatID = nil
@@ -457,13 +482,13 @@ final class PillModel: ObservableObject {
                 show(.input, closing: true)
             }
         }
-        chats.removeAll { $0.id == id }
+        savedChats.removeAll { $0.id == id && $0.profile == chatProfile }
         saveChats()
     }
 
     private func saveChats() {
-        if let data = try? JSONEncoder().encode(chats) {
-            defaults.set(data, forKey: "recentChats")
+        if let data = try? JSONEncoder().encode(savedChats) {
+            defaults.set(data, forKey: "profileChats")
         }
     }
 
@@ -481,7 +506,7 @@ final class PillModel: ObservableObject {
     func send() {
         let message = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard mode.hasField, !message.isEmpty, pending == nil else { return }
-        if replyHandler == nil, !connection.ready {
+        guard let profile = chatProfile, connection.chatProfile == profile else {
             sendError = nil
             react(.waiting)
             toggleOverlay(.settings)
@@ -494,7 +519,7 @@ final class PillModel: ObservableObject {
         let chat = origin == .response ? chats.first { $0.id == currentChatID } : nil
         let request = ReplyRequest(prompt: message, history: chat?.exchanges ?? [],
                                    instructions: systemPrompt(for: personality), reasoning: reasoning)
-        let source = connection.mode
+        let source = profile.mode
         let id = UUID()
         requestID = id
         react(.working)
@@ -502,21 +527,23 @@ final class PillModel: ObservableObject {
         pending = Task { [weak self] in
             guard let self else { return }
             do {
+                try Task.checkCancellation()
+                guard self.connection.chatProfile == profile else { return }
                 let answer: CompletedReply
                 if let handler = self.replyHandler {
                     answer = try await handler(request, source)
                 } else {
-                    let bearer = try await self.connection.bearer(for: source)
+                    let bearer = try await self.connection.bearer(for: profile)
                     answer = try await OpenAIClient.reply(to: request, bearer: bearer)
                 }
                 try Task.checkCancellation()
-                guard self.requestID == id else { return }
+                guard self.requestID == id, self.connection.chatProfile == profile else { return }
                 self.finishRequest()
-                var updated = chat ?? SavedChat(exchanges: [])
+                var updated = chat ?? SavedChat(exchanges: [], profile: profile)
                 updated.exchanges.append(ChatExchange(prompt: message, reply: answer.text))
                 updated.updatedAt = Date()
-                self.chats.removeAll { $0.id == updated.id }
-                self.chats.insert(updated, at: 0)
+                self.savedChats.removeAll { $0.id == updated.id && $0.profile == profile }
+                self.savedChats.insert(updated, at: 0)
                 self.currentChatID = updated.id
                 self.saveChats()
                 if let counts = answer.usage {

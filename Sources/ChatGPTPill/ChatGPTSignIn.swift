@@ -60,14 +60,38 @@ struct OAuthTokens: Codable {
     var canUsePlan: Bool { scope?.split(separator: " ").contains("chatgpt.tokens.use.direct") == true }
 }
 
+enum ChatProfile: Codable, Equatable {
+    case subscription(registration: String, subject: String)
+    case apiKey(fingerprint: String)
+
+    var mode: ConnectionMode {
+        switch self {
+        case .subscription: return .subscription
+        case .apiKey: return .apiKey
+        }
+    }
+
+    static func fingerprint(_ key: String) -> String {
+        Data(SHA256.hash(data: Data(key.utf8))).base64EncodedString()
+    }
+}
+
 @MainActor
 final class OpenAIConnection: ObservableObject {
     @Published var mode: ConnectionMode {
-        didSet { defaults.set(mode.rawValue, forKey: "connectionMode") }
+        didSet {
+            defaults.set(mode.rawValue, forKey: "connectionMode")
+            onChatProfileChange?()
+        }
     }
-    @Published private(set) var accounts: [ChatGPTAccount]
+    @Published private(set) var accounts: [ChatGPTAccount] {
+        didSet { onChatProfileChange?() }
+    }
     @Published var activeAccountID: String? {
-        didSet { defaults.set(activeAccountID, forKey: "chatGPTAccountID") }
+        didSet {
+            defaults.set(activeAccountID, forKey: "chatGPTAccountID")
+            onChatProfileChange?()
+        }
     }
     @Published private(set) var hasAPIKey: Bool
     @Published private(set) var hasAdminKey: Bool
@@ -78,26 +102,35 @@ final class OpenAIConnection: ObservableObject {
 
     private let defaults: UserDefaults
     private var signInTask: Task<Void, Never>?
-    private var refreshTask: Task<OAuthTokens, Error>?
+    private var refreshTasks: [String: Task<OAuthTokens, Error>] = [:]
+    private var apiKeyFingerprint: String?
+    var onChatProfileChange: (() -> Void)?
     private var modelCatalog: (account: String, checkedAt: Date, models: [String])?
 
     var activeAccount: ChatGPTAccount? { accounts.first { $0.id == activeAccountID } }
-    var ready: Bool {
+    var chatProfile: ChatProfile? {
         switch mode {
-        case .subscription: return activeAccount?.tokens?.canUsePlan == true
-        case .apiKey: return hasAPIKey
+        case .subscription:
+            guard let account = activeAccount, account.tokens?.canUsePlan == true else { return nil }
+            return .subscription(registration: account.id, subject: account.subject)
+        case .apiKey:
+            return apiKeyFingerprint.map { .apiKey(fingerprint: $0) }
         }
     }
+    var ready: Bool { chatProfile != nil }
 
-    init(defaults: UserDefaults = .standard, loadCredentials: Bool = true) {
+    init(defaults: UserDefaults = .standard, loadCredentials: Bool = true,
+         mockAccounts: [ChatGPTAccount] = [], mockAPIKey: String? = nil) {
         self.defaults = defaults
         mode = defaults.string(forKey: "connectionMode").flatMap(ConnectionMode.init(rawValue:)) ?? .subscription
         activeAccountID = defaults.string(forKey: "chatGPTAccountID")
         billingProject = defaults.string(forKey: "billingProject") ?? ""
         accounts = loadCredentials ? (ConnectionKeychain.read("accounts").flatMap {
             try? JSONDecoder().decode([ChatGPTAccount].self, from: $0)
-        } ?? []) : []
-        hasAPIKey = loadCredentials && ConnectionKeychain.text("apiKey") != nil
+        } ?? []) : mockAccounts
+        let key = loadCredentials ? ConnectionKeychain.text("apiKey") : mockAPIKey
+        apiKeyFingerprint = key.map(ChatProfile.fingerprint)
+        hasAPIKey = key != nil
         hasAdminKey = loadCredentials && ConnectionKeychain.text("costsKey") != nil
     }
 
@@ -105,7 +138,9 @@ final class OpenAIConnection: ObservableObject {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try ConnectionKeychain.save(value.isEmpty ? nil : Data(value.utf8), as: "apiKey")
+            apiKeyFingerprint = value.isEmpty ? nil : ChatProfile.fingerprint(value)
             hasAPIKey = !value.isEmpty
+            onChatProfileChange?()
             status = nil
         } catch { status = error.localizedDescription }
     }
@@ -170,7 +205,7 @@ final class OpenAIConnection: ObservableObject {
         Task {
             defer { authorizing = false }
             // Let any rotating refresh finish before deciding which token to revoke.
-            if let refreshTask { _ = try? await refreshTask.value }
+            if let task = refreshTasks[account.id] { _ = try? await task.value }
             var session = accounts.first { $0.id == account.id } ?? account
             status = nil
             if let token = session.tokens?.refreshToken {
@@ -183,10 +218,12 @@ final class OpenAIConnection: ObservableObject {
         }
     }
 
-    func bearer(for source: ConnectionMode) async throws -> String {
-        switch source {
-        case .apiKey:
-            guard let key = ConnectionKeychain.text("apiKey") else { throw ConnectionError.apiKey }
+    func bearer(for profile: ChatProfile) async throws -> String {
+        guard chatProfile == profile else { throw ConnectionError.signIn }
+        switch profile {
+        case .apiKey(let fingerprint):
+            guard let key = ConnectionKeychain.text("apiKey"), ChatProfile.fingerprint(key) == fingerprint
+            else { throw ConnectionError.apiKey }
             return key
         case .subscription:
             guard !authorizing, let account = activeAccount, let saved = account.tokens, saved.canUsePlan
@@ -195,8 +232,8 @@ final class OpenAIConnection: ObservableObject {
             if saved.expiry.timeIntervalSinceNow > 60 {
                 tokens = saved
             } else {
-                if let refreshTask {
-                    tokens = try await refreshTask.value
+                if let task = refreshTasks[account.id] {
+                    tokens = try await task.value
                 } else {
                     let task = Task { @MainActor in
                         let refreshed = try await ChatGPTOAuth.refresh(account)
@@ -205,13 +242,13 @@ final class OpenAIConnection: ObservableObject {
                         try self.persist(updated)
                         return refreshed
                     }
-                    refreshTask = task
-                    defer { refreshTask = nil }
+                    refreshTasks[account.id] = task
+                    defer { refreshTasks[account.id] = nil }
                     tokens = try await task.value
                 }
             }
             try Task.checkCancellation()
-            guard activeAccountID == account.id else { throw ConnectionError.signIn }
+            guard chatProfile == profile, !authorizing else { throw ConnectionError.signIn }
             if let catalog = modelCatalog, catalog.account == account.id, Date().timeIntervalSince(catalog.checkedAt) < 300 {
                 guard catalog.models.contains(ReplyRequest.luna) else { throw ConnectionError.modelUnavailable }
             } else {
@@ -219,6 +256,8 @@ final class OpenAIConnection: ObservableObject {
                 modelCatalog = (account.id, Date(), models)
                 guard models.contains(ReplyRequest.luna) else { throw ConnectionError.modelUnavailable }
             }
+            try Task.checkCancellation()
+            guard chatProfile == profile, !authorizing else { throw ConnectionError.signIn }
             return tokens.accessToken
         }
     }

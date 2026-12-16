@@ -4,6 +4,7 @@ struct RecentChatsCard: View {
     @ObservedObject var model: PillModel
     @State private var selectedID: UUID?
     @State private var chatToDelete: SavedChat?
+    @State private var showingArchive = false
 
     private let pane = RoundedRectangle(cornerRadius: PillMetrics.nestedRadius(PillMetrics.responseBodyInset),
                                         style: .circular)
@@ -14,7 +15,8 @@ struct RecentChatsCard: View {
     private var transcriptWidth: CGFloat {
         PillMetrics.cardSize.width - 2 * PillMetrics.responseBodyInset - listWidth - splitGap - 2 * transcriptInset
     }
-    private var selectedChat: SavedChat? { model.chats.first { $0.id == selectedID } ?? model.chats.first }
+    private var visibleChats: [SavedChat] { showingArchive ? model.archivedChats : model.chats }
+    private var selectedChat: SavedChat? { visibleChats.first { $0.id == selectedID } ?? visibleChats.first }
 
     init(model: PillModel) {
         self.model = model
@@ -25,12 +27,23 @@ struct RecentChatsCard: View {
         MetalCard {
             VStack(spacing: 8) {
                 HStack {
-                    Text("Recent Chats").font(.inter(20))
+                    Text(showingArchive ? "Chat Archive" : "Recent Chats").font(.inter(20))
                     Spacer()
-                    Button { model.newChat() } label: {
-                        actionLabel("New Chat", icon: "plus")
+                    if !model.archivedChats.isEmpty {
+                        Button {
+                            selectedID = nil
+                            showingArchive.toggle()
+                        } label: {
+                            actionLabel(showingArchive ? "Recent Chats" : "Archive", icon: showingArchive ? "bubble.left" : "archivebox")
+                        }
+                        .buttonStyle(GlassPress())
                     }
-                    .buttonStyle(GlassPress())
+                    if !showingArchive {
+                        Button { model.newChat() } label: {
+                            actionLabel("New Chat", icon: "plus")
+                        }
+                        .buttonStyle(GlassPress())
+                    }
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 30)
@@ -49,6 +62,10 @@ struct RecentChatsCard: View {
             }
             .padding(PillMetrics.responseBodyInset)
         }
+        .onChange(of: model.chatProfile) { _, _ in
+            selectedID = nil
+            chatToDelete = nil
+        }
         .alert("Delete this chat?", isPresented: Binding(
             get: { chatToDelete != nil },
             set: { if !$0 { chatToDelete = nil } }
@@ -64,7 +81,7 @@ struct RecentChatsCard: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 3) {
-                    ForEach(model.chats) { chat in
+                    ForEach(visibleChats) { chat in
                         Button { selectedID = chat.id } label: {
                             chatRow(chat, selected: chat.id == selected)
                         }
@@ -135,18 +152,25 @@ struct RecentChatsCard: View {
                 ], startPoint: .top, endPoint: .bottom)
             }
 
-            HStack {
-                Button(role: .destructive) { chatToDelete = chat } label: {
-                    actionLabel("Delete Chat", icon: "trash")
+            if showingArchive {
+                Text("Read-only · Account unknown")
+                    .font(.inter(11))
+                    .foregroundStyle(.secondary)
+                    .padding(8)
+            } else {
+                HStack {
+                    Button(role: .destructive) { chatToDelete = chat } label: {
+                        actionLabel("Delete Chat", icon: "trash")
+                    }
+                    Spacer()
+                    Button { model.openChat(chat.id) } label: {
+                        actionLabel("Open Chat", icon: "arrow.up.right")
+                    }
+                    .keyboardShortcut(.defaultAction)
                 }
-                Spacer()
-                Button { model.openChat(chat.id) } label: {
-                    actionLabel("Open Chat", icon: "arrow.up.right")
-                }
-                .keyboardShortcut(.defaultAction)
+                .buttonStyle(GlassPress())
+                .padding(6)
             }
-            .buttonStyle(GlassPress())
-            .padding(6)
         }
         .background { TintedGlass(shape: pane, tint: .black.opacity(0.65), recessed: true) }
         .clipShape(pane)

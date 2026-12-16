@@ -39,7 +39,7 @@ struct PillChecks {
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
         var sent: [ReplyRequest] = []
-        let model = PillModel(defaults: preferences) { request, _ in
+        let model = PillModel(defaults: preferences, connection: mockConnection(preferences)) { request, _ in
             sent.append(request)
             try await Task.sleep(for: .milliseconds(35))
             let prompt = request.input.last!.content
@@ -253,11 +253,90 @@ struct PillChecks {
         checkMarkdown()
         try await checkAvatars()
         try await checkConnectionProtocols()
+        try await checkProfileSeparation()
         print("Pill interaction and layout checks passed.")
     }
 
+    static func mockConnection(_ defaults: UserDefaults) -> OpenAIConnection {
+        let tokens = OAuthTokens(accessToken: "synthetic-token", refreshToken: nil, idToken: nil,
+                                 scope: "chatgpt.tokens.use.direct", expiresIn: 3600, receivedAt: Date())
+        let accounts = ["synthetic-a", "synthetic-b"].map {
+            ChatGPTAccount(id: $0, subject: "subject-" + $0, email: nil, tokens: tokens)
+        }
+        let connection = OpenAIConnection(defaults: defaults, loadCredentials: false,
+                                          mockAccounts: accounts, mockAPIKey: "synthetic-project-key")
+        if connection.activeAccountID == nil { connection.activeAccountID = accounts[0].id }
+        return connection
+    }
+
+    static func checkProfileSeparation() async throws {
+        let suite = "FloatingPill.profile-test.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let archived = SavedChat(exchanges: [ChatExchange(prompt: "Unknown owner", reply: "Archived reply")])
+        let original = try JSONEncoder().encode([archived])
+        defaults.set(original, forKey: "recentChats")
+        let connection = mockConnection(defaults)
+        var requests: [ReplyRequest] = []
+        let model = PillModel(defaults: defaults, connection: connection) { request, _ in
+            requests.append(request)
+            if request.input.last?.content == "Pending A" {
+                // Simulate a transport that can complete after its caller cancels.
+                _ = try? await Task.sleep(for: .seconds(1))
+            }
+            return CompletedReply(text: "Synthetic response", usage: nil)
+        }
+
+        model.openChat(archived.id)
+        model.deleteChat(archived.id)
+        precondition(model.mode == .collapsed && model.archivedChats.map(\.id) == [archived.id])
+        model.newChat()
+        model.input = "Private A"
+        model.send()
+        await Task.yield()
+        await Task.yield()
+        try await Task.sleep(for: .milliseconds(20))
+        let firstChat = model.chats[0]
+        model.input = "Pending A"
+        model.send()
+        try await Task.sleep(for: .milliseconds(20))
+        model.toggleOverlay(.settings)
+        connection.activeAccountID = "synthetic-b"
+        precondition(model.chats.isEmpty && model.input.isEmpty && model.reply == nil)
+        model.dismiss()
+        precondition(model.mode == .input)
+        model.openChat(firstChat.id)
+        model.deleteChat(firstChat.id)
+        model.input = "First B"
+        model.send()
+        try await Task.sleep(for: .milliseconds(20))
+        precondition(requests.last?.input.map(\.content) == ["First B"])
+        precondition(model.chats.map(\.title) == ["First B"])
+
+        connection.mode = .apiKey
+        precondition(model.mode == .input && model.chats.isEmpty)
+        model.input = "Project message"
+        model.send()
+        try await Task.sleep(for: .milliseconds(20))
+        precondition(requests.last?.input.map(\.content) == ["Project message"])
+
+        connection.activeAccountID = "synthetic-a"
+        connection.mode = .subscription
+        precondition(model.chats.map(\.id) == [firstChat.id])
+        precondition(model.chats[0].exchanges.count == 1)
+        model.openChat(firstChat.id)
+        model.input = "Follow up A"
+        model.send()
+        try await Task.sleep(for: .milliseconds(20))
+        precondition(requests.last?.input.map(\.content) == ["Private A", "Synthetic response", "Follow up A"])
+        precondition(defaults.data(forKey: "recentChats") == original)
+        let reloaded = testModel(defaults)
+        precondition(reloaded.chats.map(\.id) == [firstChat.id] && reloaded.archivedChats.map(\.id) == [archived.id])
+        print("Mock account and API profile isolation, cancelled follow-up, and read-only archive passed.")
+    }
+
     static func testModel(_ defaults: UserDefaults) -> PillModel {
-        let connection = OpenAIConnection(defaults: defaults, loadCredentials: false)
+        let connection = mockConnection(defaults)
         return PillModel(defaults: defaults, connection: connection)
     }
 
