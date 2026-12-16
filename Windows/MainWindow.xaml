@@ -1,0 +1,85 @@
+<Window x:Class="FloatingPill.MainWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Floating Pill" Icon="AppIcon.png" Topmost="True" WindowStyle="None"
+ AllowsTransparency="True" Background="Transparent" SizeToContent="WidthAndHeight"
+ ResizeMode="NoResize" FontSize="14" Foreground="White">
+ <Window.Resources>
+  <Style TargetType="Border" x:Key="Glass">
+   <Setter Property="BorderBrush" Value="#70FFFFFF"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="CornerRadius" Value="23"/>
+   <Setter Property="Background">
+    <Setter.Value>
+     <LinearGradientBrush StartPoint="0,0" EndPoint="0.12,1">
+      <GradientStop Color="#E0545863" Offset="0"/>
+      <GradientStop Color="#EC242630" Offset="0.55"/>
+      <GradientStop Color="#ED171820" Offset="1"/>
+     </LinearGradientBrush>
+    </Setter.Value>
+   </Setter>
+   <Setter Property="Effect"><Setter.Value>
+    <DropShadowEffect BlurRadius="15" ShadowDepth="3" Opacity=".38"/>
+   </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Foreground" Value="White"/>
+   <Setter Property="Background" Value="#24FFFFFF"/>
+   <Setter Property="Margin" Value="3,0"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="Button">
+     <Border Background="{TemplateBinding Background}" CornerRadius="16" Padding="10,6">
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#557DAEFF"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <StackPanel Margin="15">
+  <Border Style="{StaticResource Glass}" Padding="12,7,5,7" HorizontalAlignment="Center">
+   <StackPanel Orientation="Horizontal">
+    <StackPanel Orientation="Horizontal" Background="Transparent" MouseLeftButtonDown="Drag" Cursor="SizeAll" ToolTip="Drag to move">
+     <Image Source="AppIcon.png" Width="30"/>
+     <TextBlock VerticalAlignment="Center" Margin="5,0,12,0" FontSize="16">Chat<Bold>GPT</Bold></TextBlock>
+    </StackPanel>
+    <Grid Width="205">
+     <TextBlock x:Name="Hint" Foreground="#BBFFFFFF" VerticalAlignment="Center" Margin="2,0" Text="Ask anything…"/>
+     <TextBox x:Name="Prompt" Background="Transparent" Foreground="White" CaretBrush="White"
+      BorderThickness="0" VerticalContentAlignment="Center" KeyDown="OnEnter" TextChanged="UpdateHint"/>
+    </Grid>
+    <Button Content="↑" Click="Send" ToolTip="Send" FontWeight="Bold"/>
+    <Button Content="☰" Click="History" ToolTip="Recent chats"/>
+    <Button Content="⚙" Click="Settings" ToolTip="Settings"/>
+   </StackPanel>
+  </Border>
+  <Border x:Name="Card" Style="{StaticResource Glass}" Margin="0,8,0,0" Padding="16" Visibility="Collapsed">
+   <StackPanel Width="422">
+    <DockPanel Margin="0,0,0,12">
+     <Button Content="×" DockPanel.Dock="Right" Click="CloseCard" ToolTip="Close and start fresh"/>
+     <TextBlock x:Name="Heading" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </DockPanel>
+    <TextBox x:Name="Reply" Background="Transparent" Foreground="White" BorderThickness="0"
+      IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="0,4"/>
+    <StackPanel x:Name="Options">
+     <TextBlock Text="OpenAI API key · API usage is billed separately"/>
+     <PasswordBox x:Name="KeyBox" Padding="6" Margin="0,6,0,10"/>
+     <TextBlock Text="Model"/>
+     <TextBox x:Name="Model" Padding="6" Margin="0,6,0,12"/>
+     <StackPanel Orientation="Horizontal">
+      <Button Click="Save" Content="Save"/>
+      <Button Click="Forget" Content="Forget key"/>
+      <Button Click="Quit" Content="Quit"/>
+     </StackPanel>
+    </StackPanel>
+    <StackPanel x:Name="Recent">
+     <ListBox x:Name="Chats" MaxHeight="230" Margin="0,0,0,10" SelectionChanged="Reopen"/>
+     <Button Content="Clear local history" Click="Clear"/>
+    </StackPanel>
+   </StackPanel>
+  </Border>
+ </StackPanel>
+</Window>

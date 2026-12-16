@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <OutputType>WinExe</OutputType>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Net.Http"/>
+    <Reference Include="System.Security"/>
+    <Reference Include="System.Web.Extensions"/>
+    <Resource Include="../Resources/AppIcon.png" Link="AppIcon.png"/>
+  </ItemGroup>
+</Project>

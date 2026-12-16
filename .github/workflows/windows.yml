@@ -1,0 +1,22 @@
+name: Windows pill
+on:
+  push:
+    paths: ['Windows/**', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: dotnet build Windows -c Release -o out
+      - name: Check startup and chat parsing
+        run: |
+          $p = Start-Process out/FloatingPill.exe -ArgumentList '--check' -PassThru
+          if (!$p.WaitForExit(15000) -or $p.ExitCode -ne 0) { Get-Content check.log; throw 'Startup check failed' }
+          Copy-Item Windows/README.md out
+          Compress-Archive out/FloatingPill.exe,out/FloatingPill.exe.config,out/README.md Floating-Pill-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: Floating-Pill-Windows.zip
